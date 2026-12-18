@@ -61,6 +61,35 @@ jobs:
           WORKFLOW_PYTHON: /usr/bin/python3
         run: ./tests/run-tests.sh
 
+  # Edits each line a pull request changes in a script listed in
+  # tests/mutation-check.sh, one at a time, and fails when that script's tests
+  # still pass under an edit tests/mutation-survivors.txt does not list.
+  # Advisory: not a required check.
+  #
+  # It lives here, not in coverage-gate.yml, because that workflow only starts
+  # on README, docs and workflow changes: a pull request that changes only a
+  # script never ran it there.
+  mutation:
+    name: Mutation check (changed lines)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    # tests/mutation-check.sh stops itself after MUTATION_BUDGET and reports
+    # the edits it did not reach; this cap is for a hang past that.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Edit changed lines and run their tests
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          MUTATION_BUDGET: "3600"
+        run: ./tests/mutation-check.sh "origin/${BASE_REF}"
+
   build_push:
     name: Build and push image
     needs: tests
@@ -169,7 +198,7 @@ jobs:
 
       - name: Build Image
         id: build_image
-        uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v3
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v3
         with:
           containerfiles: |
             ./Containerfile
@@ -333,7 +362,7 @@ jobs:
       # command line for the whole push. Without one, podman uses the login the
       # step above wrote.
       - name: Push To GHCR
-        uses: redhat-actions/push-to-registry@94ade333c38ecc0e60e94785125d9a52ca423b37 # v3
+        uses: redhat-actions/push-to-registry@8574edeb4472e7345a0730cd12948183718000d3 # v3
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         id: push
         with:
@@ -348,10 +377,10 @@ jobs:
       # using Cosign and save the private key as a repository secret in Github for this workflow
       # to consume. For more details, review the image signing section of the README.
       - name: Install Cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
-          cosign-release: 'v3.1.4'
+          cosign-release: 'v3.1.7'
 
       - name: Sign container image
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)

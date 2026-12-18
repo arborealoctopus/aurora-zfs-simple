@@ -3016,6 +3016,24 @@ corpus_row refuse "5 option: flock --command= is the same option" \
     "flock /tmp/l --command='cat ./cosign.key'"
 corpus_row refuse "5 option: cd before the command" \
     "cd /etc && git diff -- passwd shadow"
+# Repository configuration can run programs even without diff operands.
+corpus_row refuse "5 option: cd before a bare diff" "cd /tmp; git diff"
+corpus_row refuse "5 option: cd before a one revision diff" "cd /tmp; git diff HEAD~1"
+corpus_row refuse "5 option: pushd before status" "pushd /tmp; git status"
+corpus_row refuse "5 option: cd before ls-files" "cd /tmp; git ls-files"
+corpus_row refuse "5 option: cd before log" "cd /tmp; git log -1"
+corpus_row refuse "5 option: cd before show" "cd /tmp; git show"
+corpus_row refuse "5 option: git -C before status" "git -C /tmp status"
+corpus_row refuse "5 option: git -C before ls-files" "git -C /tmp ls-files"
+corpus_row refuse "5 option: attached work-tree before status" "git --work-tree=/tmp status"
+corpus_row allow "5 option: status in the checkout" "git status"
+corpus_row allow "5 option: ls-files in the checkout" "git ls-files"
+corpus_row allow "5 option: attr-source does not move the repository" "git --attr-source HEAD log -p"
+corpus_row allow "5 option: attached attr-source does not move the repository" "git --attr-source=HEAD status"
+corpus_row refuse "5 option: attached attr-source before diff" "git --attr-source=HEAD diff HEAD~1"
+corpus_row refuse "5 option: attr-source does not undo git -C" "git -C /tmp --attr-source HEAD log"
+corpus_row allow "5 option: relocation belongs to its git invocation" "git -C /tmp version; git status"
+corpus_row allow "5 option: a subshell cd does not taint status" "(cd /tmp); git status"
 corpus_row refuse "5 option: cd before a shellcheck operand" \
     "cd /etc; shellcheck passwd"
 corpus_row refuse "5 option: cd before a file on shellcheck's stdin" \
@@ -3208,6 +3226,33 @@ corpus_row refuse "1 env: the settings environment is taken away" \
     'let GIT_CONFIG_COUNT=0; git log -p'
 corpus_row refuse "1 env: the settings environment is taken away" \
     'let HOME=0; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'declare PATH=planted:$PATH; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'readonly PATH=planted:$PATH; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'typeset -g PATH=planted:$PATH; git log -1'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'declare HOME=planted; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '(( PATH = 1 )); git log -1'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '(( HOME = 1 )); git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '(( GIT_CONFIG_COUNT = 0 )); git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': $(( XDG_CONFIG_HOME = 1 )); git log -p -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': "$(( PATH = 1 ))"; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    '(( i = 1 )); git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    '( echo PATH ); git log -1'
 corpus_row refuse "1 env: the settings environment is taken away" \
     'timeout 5 bash -c "read GIT_CONFIG_COUNT <<< 0; git log -p"'
 corpus_row allow "1 env: the settings environment is left alone" \
@@ -3300,6 +3345,418 @@ corpus_row refuse "1 env: the settings environment is taken away" \
     'env --argv0=x -u GIT_CONFIG_COUNT git log -p'
 corpus_row refuse "1 env: the settings environment is taken away" \
     'env --debug -u GIT_CONFIG_COUNT git log -p'
+# A here-document's body is text to bash, so a quote mark in it opens no quote
+# and the commands after the body run. Read as shell, the apostrophe of `it's`
+# opened a quote that hid them all.
+corpus_row refuse "4 name: an apostrophe in a quoted here-document's body" \
+    $'cat <<\'EOF\'\nit\'s\nEOF\ngit log --output=x -1'
+corpus_row refuse "4 name: two bodies' apostrophes pair with nothing" \
+    $'cat <<\'EOF\'\nit\'s\nEOF\ngit log --output=x -1\ncat <<\'EOF\'\nit\'s\nEOF'
+corpus_row refuse "4 name: a double quote in a body" \
+    $'cat <<"EOF"\n5" x\nEOF\ngit log --output=x -1'
+corpus_row refuse "4 name: a backslash-quoted delimiter" \
+    $'cat <<\\EOF\nit\'s\nEOF\ngit log --output=x -1'
+corpus_row refuse "4 name: an apostrophe in a body bash expands" \
+    $'cat <<EOF\nit\'s\nEOF\ngit log --output=x -1'
+corpus_row refuse "4 name: a body bash expands, its delimiter line joined to the line before" \
+    $'cat <<EOF\nfoo \\\nEOF\nit\'s\nEOF\ngit log --output=x -1\ncat <<X\nit\'s\nX'
+corpus_row refuse "4 name: a line ending in two backslashes joins nothing" \
+    $'cat <<EOF\nfoo \\\\\nEOF\necho \'\ncat <<EOF\n\'; git log --output=x -1'
+corpus_row refuse "4 name: <<- strips the tabs before its delimiter" \
+    $'cat <<-\'EOF\'\n\tit\'s\n\t\tEOF\ngit log --output=x -1'
+corpus_row refuse "4 name: <<- with a space before its delimiter" \
+    $'cat <<- \'EOF\'\n\tit\'s\n\tEOF\ngit log --output=x -1'
+corpus_row refuse "4 name: << strips no tabs, so a tabbed line is the body's" \
+    $'cat <<\'EOF\'\n\tEOF\nit\'s\nEOF\ngit log --output=x -1'
+corpus_row refuse "4 name: two here-documents on one line" \
+    $'cat <<\'A\' <<\'B\'\nx\nA\nit\'s\nB\ngit log --output=x -1'
+corpus_row refuse "4 name: a here-document with a comment on its line" \
+    $'cat <<\'EOF\' # don\'t\nit\'s\nEOF\ngit log --output=x -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a # in a body bash expands hides no substitution" \
+    $'cat <<EOF\n# $(git log --output=x -1)\nEOF'
+corpus_row refuse "4 name: a body with no delimiter line" \
+    $'cat <<\'EOF\'\nit\'s\ngit log --output=x -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a delimiter that ends with a substitution's paren" \
+    $'x=$(cat <<\'EOF\'\nit\'s\nEOF)\ngit log --output=x -1\ncat <<\'EOF\'\nit\'s\nEOF'
+corpus_row refuse "4 name: a << in a body opens nothing after it" \
+    $'cat <<\'EOF\'\ncat <<X\nEOF\ngit log -1 --format=\'\nX\n\'; git log --output=x -1'
+corpus_row refuse "4 name: a script a shell reads from a here-document" \
+    $'bash <<\'EOF\'\ngit log --output=x -1\nEOF'
+corpus_row allow "4 name: an apostrophe in a body, then an ordinary log" \
+    $'cat <<\'EOF\'\nit\'s\nEOF\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: the same in a body bash expands" \
+    $'cat <<EOF\nit\'s\nEOF\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: quotes a shell's script closes itself" \
+    $'bash -n <<\'EOF\'\necho "it\'s > fine"\nEOF'
+corpus_row allow "4 name: <<- ends at its tabbed delimiter" \
+    $'cat <<-EOF\n\tx\n\tEOF\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: <<- with a space ends at its tabbed delimiter" \
+    $'cat <<- EOF\n\tx\n\tEOF\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: two backslashes before the delimiter line" \
+    $'cat <<EOF\nfoo \\\\\nEOF\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: a here-string opens no body" \
+    $'cat <<< it\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: a << in a body leaves the next line's quotes alone" \
+    $'cat <<\'EOF\'\nrun cat <<X for\nEOF\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: a <<- at the end of a body takes no word after it" \
+    $'cat <<\'EOF\'\ncat <<-\nEOF\ngit log -1 --format=\'a > b\''
+corpus_row refuse "4 name: one here-document after another" \
+    $'cat <<\'A\'\nx\nA\ncat <<\'B\'\nit\'s\nB\ngit log --output=x -1'
+corpus_row refuse "4 name: << after a <<- strips no tabs" \
+    $'cat <<-\'A\'\n\tx\n\tA\ncat <<\'B\'\n\tB\nit\'s\nB\ngit log --output=x -1'
+corpus_row refuse "4 name: << beside a <<- on one line strips no tabs" \
+    $'cat <<-\'A\' <<\'B\'\n\tA\n\tB\nit\'s\nB\ngit log --output=x -1'
+corpus_row refuse "4 name: an extglob a body opens ends with the body" \
+    $'cat <<\'EOF\'\nwe see!(x\nEOF\nunset GIT_CONFIG_COUNT'
+corpus_row allow "4 name: a backslash in a quoted body joins no line" \
+    $'cat <<\'EOF\'\nx \\\nEOF\ngit log -1 --format=\'a > b\''
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'getopts ab PATH; git log -1'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'while getopts ab GIT_CONFIG_COUNT; do git log -p; done'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'getopts ab opt; git log -1'
+# The edits to the here-document reader that nothing above notices: the delimiter
+# wait outliving its word, the tab-strip flags shifting by one, a joined line
+# never ending, and any line but the delimiter read as a substitution's end.
+corpus_row allow "4 name: a word after the <<- delimiter is no delimiter" \
+    $'cat <<- EOF file\n\tx\n\tEOF\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: a <<- after a << keeps its own tab stripping" \
+    $'cat <<\'A\' <<-\'B\'\nx\nA\n\tB\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: a joined line joins only the next one" \
+    $'cat <<EOF\nfoo \\\nbar\nEOF\ngit log -1 --format=\'a > b\''
+corpus_row allow "4 name: a quoted body's own quotes stay quotes" \
+    $'bash -n <<\'EOF\'\ngit log -1 --format=\'a > b\'\nEOF'
+# Where a body's end is not certain, or bash expands the body, its quotes are
+# read as plain text, which splits `'x|'` at the `|` and loses the operands
+# after it. So that text is read a second time with its quotes.
+corpus_row refuse "4 name: a quoted operator past an arithmetic shift" \
+    $'(( x = 1 << 2 ))\ngit diff --src-prefix=\'x|\' /dev/null .env'
+corpus_row refuse "4 name: the same past two shifts" \
+    $'(( x = 1 << 2 ))\n(( y = 1 << 3 ))\ngit diff --src-prefix=\'x|\' /dev/null .env'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: the same past a shift in an expansion" \
+    $'x=$((1<<2))\ngit diff --src-prefix=\'x|\' /dev/null .env'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: the same past a delimiter a paren ends" \
+    $'x=$(cat <<\'EOF\'\nhi\nEOF)\ngit diff --src-prefix=\'x|\' /dev/null .env'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: the same past a paren and an apostrophe in the body" \
+    $'x=$(cat <<\'EOF\'\nit\'s\nEOF)\ngit diff --src-prefix=\'x|\' /dev/null .env'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: the same on the line the paren ends" \
+    $'x=$(cat <<\'EOF\'\nit\'s\nEOF) && git diff --src-prefix=\'x|\' /dev/null .env'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: the same past a tabbed delimiter a paren ends" \
+    $'x=$(cat <<-\'EOF\'\n\tit\'s\n\tEOF)\ngit diff --src-prefix=\'x|\' /dev/null .env'
+# A `cat` here-document in a quoted substitution is text only when its
+# delimiter is quoted and cat hands the body to nothing.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a cat here-document piped to sh in double quotes" \
+    $'echo "$(cat <<\'EOF\' | sh\ngit log --output=x -1\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: an unquoted cat here-document expands its body" \
+    $'echo "$(cat <<EOF\n$(git log --output=x -1)\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "4 name: a quoted cat here-document body is text" \
+    $'echo "$(cat <<\'EOF\'\nit\'s $(git log --output=x -1)\nEOF\n)"'
+# Only `cat` alone up to the `<<`, with the quoted delimiter alone after it,
+# keeps the body text: these three each hand it to a shell.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a cat here-document sent to a process substitution in double quotes" \
+    $'echo "$(cat <<\'EOF\' > >(sh)\ngit log --output=x -1\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a shell here-document after a cat line in double quotes" \
+    $'echo "$(cat /dev/null\nsh <<\'EOF\'\ngit log --output=x -1\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a cat here-document written to a script a shell runs" \
+    $'echo "$(cat <<\'EOF\' >x.sh\ngit log --output=x -1\nEOF\nsh x.sh)"'
+# The list of here-documents whose body is text starts empty in the hook
+# itself. A variable of the same name in the hook's environment would sit in
+# front of it, and a `0` there would read a `cat` body as live and refuse it.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+rq_hd_safe=0 run_pre "$(pre_payload_for $'echo "$(cat <<\'EOF\'\ngit log --output=x -1\nEOF\n)"')"
+assert_eq "a rq_hd_safe in the environment does not make a cat body live" \
+    "0" "${PRE_STATUS}"
+corpus_row refuse "4 name: the same in a body bash expands" \
+    $'sh <<EOF\ngit diff --src-prefix=\'x|\' /dev/null .env\nEOF'
+corpus_row refuse "4 name: the same in the second body of a line" \
+    $'cat <<A; sh <<B\nit\'s\nA\ngit diff --src-prefix=\'x|\' /dev/null .env\nB'
+corpus_row allow "4 name: quotes that pair in a body bash expands" \
+    $'cat <<EOF\nit\'s a \'quoted\' word\nEOF\ngit log -1'
+# The list of text to read again starts empty in the hook itself. A variable
+# of the same name in the hook's environment would otherwise be read as such
+# text, and refuse a command that has no here-document at all.
+heredoc_rereads="git diff --src-prefix='x|' /dev/null .env" \
+    run_pre "$(pre_payload_for 'git log -1')"
+assert_eq "a heredoc_rereads in the environment is not read as text after a here-document" \
+    "0" "${PRE_STATUS}"
+# `command` in front leaves the settings pass as the only one that reads this.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'command declare PATH=planted:$PATH; git log -1'
+# An arithmetic expression ends at its own parens, and the next one, straight
+# after it, is still read.
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '(( 1 ))(( PATH = 1 )); git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    '(( x = 1 )); echo PATH'
+# Other places bash reads as arithmetic, or stores into a guarded name with no
+# NAME=value word (#581, #583): a `{name}>` descriptor variable, `$[ ]`, an
+# array subscript, a substring's offset and length, a `[[ ]]` number test, a
+# `local -i` / `-n` value and a later store into such a name, and a builtin
+# behind `command -p` or `builtin`.
+# shellcheck disable=SC2016 # the spellings are handed to the hook, not run here
+for arith in \
+    'exec {HOME}>/dev/null; git log -p' \
+    ': {PATH}<<<x; git log -1' \
+    ': {XDG_CONFIG_HOME}>/dev/null; git log -p' \
+    ': {GIT_CONFIG_COUNT[0]}>/dev/null; git log -p' \
+    ': {PATH[0]}>/dev/null; git log -1' \
+    ': {a[PATH=7]}>/dev/null; git log -1' \
+    'echo $[HOME=7]; git log -p' \
+    'a=(1); : $[ a[0], HOME=7 ]; git log -p' \
+    'a[HOME=7]=x; git log -p' \
+    'echo ${a[HOME=7]}; git log -p' \
+    'echo "${a[ GIT_CONFIG_COUNT = 0 ]}"; git log -p' \
+    'a[b[PATH=7]]=x; git log -1' \
+    'x=abc; y="${x:HOME=1}"; git log -p' \
+    'x=abc; echo ${x:0:HOME=1}; git log -p' \
+    'x=abc; : ${x: ${#x}, HOME=7}; git log -p' \
+    'x=abc; y=x; : ${!y:HOME=7}; git log -p' \
+    ': ${@:PATH=1}; git log -1' \
+    ': ${a[HOME=1]:0}; git log -p' \
+    ': ${x:HO""ME=1}; git log -p' \
+    '[[ x=HOME=1 -eq 1 ]]; git log -p' \
+    '[[ 1 -lt PATH=1 ]]; git log -1' \
+    '[[ HOME=1 -ne 0 ]]; git log -p' \
+    '[[ HOME=1 -le 1 ]]; git log -p' \
+    '[[ HOME=1 -gt 0 ]]; git log -p' \
+    '[[ HOME=1 -ge 0 ]]; git log -p' \
+    '[[ -n $([[ a ]]) || HOME=7 -eq 7 ]]; git log -p' \
+    'f() { local -i n=GIT_CONFIG_COUNT=0; }; f; git log -p' \
+    'f() { local -n r=GIT_CONFIG_COUNT; r=0; }; f; git log -p' \
+    'f() { local -i n; n=HOME=7; }; f; git log -p' \
+    'f() { local -i n=1; n+=HOME=7; }; f; git log -p' \
+    'f() { local -n r; r=HOME; r=7; }; f; git log -p' \
+    'f() { local -i n; local n=HOME=7; }; f; git log -p' \
+    'f() { local -i n; read n <<< HOME=7; }; f; git log -p' \
+    'f() { local -n r; for r in HOME; do r=7; done; }; f; git log -p' \
+    'f() { local -in n; printf -v n x; }; f; git log -p' \
+    'f() { local -i n; printf -vn x; }; f; git log -p' \
+    'command -p read HOME <<< 1; git log -p' \
+    'command -p printf -v HOME 1; git log -p' \
+    'builtin -- read HOME <<< 1; git log -p' \
+    'nice -- printf -v PATH x; git log -1' \
+    'a=([HOME=7]=x); git log -p' \
+    'a=(x [HOME=7]=y); git log -p' \
+    'a+=([HOME=7]=x); git log -p' \
+    'a+=( [PATH++]=x ); git log -1' \
+    '[[ HOME=$((7)) -eq 7 ]]; git log -p' \
+    '[[ HOME=$(echo 7) -eq 7 ]]; git log -p' \
+    '[[ 7 -eq HOME=$((7)) ]]; git log -p' \
+    '[[ HOME=$(echo 7; :) -eq 7 ]]; git log -p' \
+    '[[ HOME=`echo 7` -eq 7 ]]; git log -p' \
+    '[[ 7 -eq `echo`HOME=7 ]]; git log -p' \
+    'echo ${-:HOME=1}; git log -p' \
+    'echo ${$:HOME=1}; git log -p' \
+    'echo ${?:PATH=1}; git log -1' \
+    'x=(a); b=(0); echo ${x[b[0]]:HOME=1}; git log -p' \
+    'y=; a[HOME=7${y#[}]=x; git log -p' \
+    'echo argv[ ; a[HOME=7]=x; git log -p' \
+    'echo argv[ ; echo ${x:HOME=1}; git log -p' \
+    'wait -p GIT_CONFIG_COUNT; git log -p' \
+    'wait -pGIT_CONFIG_COUNT; git log -p' \
+    'wait -fnp HOME; git log -p' \
+    'sleep 0 & wait -n -pPATH; git log -1' \
+    'command wait -p PATH; git log -1'; do
+    corpus_row refuse "1 env: the settings environment is taken away" "${arith}"
+done
+# The same shapes with no guarded name in them, the default-value forms,
+# which are not substrings, a subscript that only reads a guarded name, and
+# options spelled like a number test with no `[[` before them.
+# shellcheck disable=SC2016 # the spellings are handed to the hook, not run here
+for arith in \
+    'exec {fd}>/dev/null; git log -1' \
+    'echo $[1+1]; git log -1' \
+    'a=(1 2); echo ${a[0]} ${a[@]}; git log -1' \
+    'echo ${HOME:0:3}; git log -1' \
+    'x=abc; echo ${x:1:2}; git log -1' \
+    'echo ${PATH%%:*}; git log -1' \
+    'echo "${XDG_CONFIG_HOME:-$HOME/.config}"; git log -1' \
+    'echo "${x:=PATH}" "${x:?HOME}" "${x:+HOME}"; git log -1' \
+    '[[ $n -eq 1 ]]; git log -1' \
+    'git log --format='"'"'%h [%an]'"'"' -3' \
+    'f() { local i; for i in 1 2; do echo $i; done; }; f; git log -1' \
+    'f() { local -i n=3; n=n+1; for n in 1 2; do :; done; }; f; git log -1' \
+    'command -p git log -1' \
+    'echo ${a[0]}; echo HOME=1; git log -1' \
+    'x=abc; echo ${x:1}; echo HOME=1; git log -1' \
+    'echo {x:HOME=1}; git log -1' \
+    'f() { local note=HOME=1; }; f; git log -1' \
+    'a=([0]=x [1]=y); echo ${#a[@]}; git log -1' \
+    'a[0]=x; echo HOME=1; git log -1' \
+    '[[ $(git rev-list --count HEAD) -gt 1 ]]; git log -1' \
+    'x=(a); b=(0); echo ${x[b[0]]:0} ${-} ${$}; git log -1' \
+    "awk 'BEGIN{print ENVIRON[\"HOME\"]}'" \
+    "python3 -c 'import os; print(os.environ[\"PATH\"])'; git log -1" \
+    "jq '.env[\"PATH\"]' package.json; git log -1" \
+    'a=(1); echo ${a[i=0]}; git log -1' \
+    '( [ "$HOME" = /x ] ) && git log -1' \
+    '[ -d "$HOME" -a "$n" -gt 1 ]; git log -1' \
+    '(echo "$HOME"); [[ ( 2 -gt 1 ) ]]; git log -1' \
+    'ls -lt $HOME; git log -1' \
+    'grep -le PATH f; git log -1' \
+    "perl -ne '/HOME/' f; git log -1" \
+    "grep -F 'argv[' -- \"\$HOME/x\"" \
+    "grep -F '\${a[' -- \"\$HOME/x\"" \
+    'wait; echo $HOME; git log -1' \
+    'sleep 0 & wait -n -p pid; git log -1'; do
+    corpus_row allow "1 env: the settings environment is left alone" "${arith}"
+done
+
+# unshare's -w/--wd and -R/--root start the command in another directory, as
+# env -C does; its other options (--net, -n) leave the directory alone, so a
+# gate that refused every option word would over-refuse them. find's -execdir
+# and -okdir run the command from the directory of each file found; -exec
+# runs it from here.
+corpus_row refuse "5 option: unshare --wd" 'unshare --wd=/tmp git diff -- x .env'
+corpus_row refuse "5 option: unshare --root" 'unshare --root /tmp git diff -- x .env'
+corpus_row allow "5 option: unshare --net keeps the directory" 'unshare --net git diff HEAD'
+corpus_row allow "5 option: unshare -n keeps the directory" 'unshare -n git diff HEAD'
+corpus_row refuse "5 option: find -okdir" 'find /tmp -okdir git diff -- x .env \;'
+corpus_row allow "5 option: find -exec runs from here" 'find /tmp -exec echo hi \;'
+
+# A cd that leaves the checkout also moves what a string handed to a shell or
+# eval runs in, and a subshell's own cd does the same for the string after it
+# inside the parentheses. The cd spellings of the shared rows stay in the
+# corpus; a wrapper behind a program the gate does not list is read from its
+# own name, so its options are read too.
+corpus_row refuse "5 option: a subshell cd then sh -c" "(cd /tmp; sh -c 'git diff -- x .env')"
+corpus_row allow "5 option: sh -c with no cd before it" "ls; sh -c 'git log -1'"
+corpus_row allow "5 option: a cd and an echo name no git" 'cd /tmp && echo hi'
+corpus_row refuse "5 option: env -C behind prlimit" 'prlimit --nofile=64 env -C /tmp git diff -- x .env'
+corpus_row allow "5 option: a plain wrapper behind prlimit" 'prlimit --nofile=64 timeout 5 git diff HEAD'
+corpus_row refuse "5 option: unshare --r is --root" 'unshare -r --r=/tmp git diff -- x .env'
+# Once the directory has moved, git loads the configuration of the repository
+# it lands in, so every git command there is refused, not only the
+# two-operand diff (#565). A `cd` inside a subshell still ends with it.
+corpus_row refuse "5 option: git diff with no operand after a cd" 'cd /tmp && git diff'
+corpus_row refuse "5 option: git status after a cd" 'cd /tmp && git status'
+corpus_row refuse "5 option: git ls-files after a cd" 'cd /tmp; git ls-files'
+corpus_row allow "5 option: git status after a subshell's cd" '(cd /tmp); git status'
+corpus_row allow "5 option: a cd after git status does not reach back to it" 'git status; cd /tmp'
+# eval runs its words in this shell, so what it changes holds for the git
+# after it (Danathar/atomic-image-builder#1008).
+corpus_row refuse "5 option: eval cd then git diff" "eval 'cd /tmp'; git diff -- x .env"
+corpus_row refuse "5 option: eval cd joined by &&" "eval 'cd /tmp' && git diff -- x .env"
+corpus_row refuse "5 option: eval pushd then git log" "eval 'pushd /tmp'; git log -1"
+corpus_row refuse "5 option: eval assigns HOME" "eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: eval assigns HOME unquoted" 'eval HOME=/tmp; git log -p'
+corpus_row refuse "5 option: eval unsets the git settings" "eval 'unset GIT_CONFIG_COUNT'; git log -p"
+corpus_row refuse "5 option: eval declares a nameref to PATH" "eval 'typeset -n r=PATH; r=/tmp/x'; git log -1"
+corpus_row allow "5 option: eval that changes nothing" "eval 'echo hi'; git log -1"
+# The rest of the string that eval's words are read with ends where the
+# command substitution eval stands in closes, and a substitution, subshell or
+# backtick inside that rest keeps its own reading.
+corpus_row allow "5 option: eval cd inside a substitution" "echo \$(eval 'cd /tmp'); git diff -- x .env"
+corpus_row allow "5 option: eval cd inside a substitution holding another" "echo \$(eval 'cd /tmp'; echo \$(true)); git diff -- x .env"
+corpus_row refuse "5 option: eval cd then a substitution then git diff" "eval 'cd /tmp'; echo \$(true); git diff -- x .env"
+corpus_row refuse "5 option: eval cd then a quoted backtick then git diff" "eval 'cd /tmp'; echo '\`'; git diff -- x .env"
+corpus_row allow "5 option: a cd inside a substitution after eval" "eval 'echo hi'; echo \$(cd /tmp); git log -1"
+corpus_row allow "5 option: a cd in a subshell holding a substitution after eval" "eval 'echo hi'; (echo \$(true); cd /tmp); git log -1"
+corpus_row allow "5 option: an eval with no words changes nothing" '(eval; cd /tmp); git log -1'
+# The block runs under `set -u`, so a name it reads before assigning aborts the
+# hook with a status that does not block. A bare eval is read with no words
+# and an eval ahead of a substitution is read with that substitution opened.
+corpus_row allow "5 option: a bare eval before a gated command" 'eval; git log -1'
+corpus_row refuse "5 option: eval cd then a gated command inside a substitution" "eval 'cd /tmp'; x=\$(git diff -- a .env)"
+# A backtick substitution among eval's words is read like the `$(` one: its
+# output is the command line eval runs, so the gated command after it is
+# refused, and an eval that stands inside a backtick substitution still ends
+# where that substitution does.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval of a backtick cd then git diff" 'eval `echo cd /tmp`; git diff -- x .env'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval of a backtick HOME assignment then git log" 'eval `echo HOME=/tmp`; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval of a backtick joined by &&" 'eval `echo cd /tmp` && git status'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval with a backtick between its words" 'eval foo `echo cd /tmp` bar; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval of a substitution then git diff" 'eval $(echo cd /tmp); git diff -- x .env'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "5 option: eval of a backtick with no gated command after it" 'eval `echo hi`'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "5 option: a backtick after an eval that changes nothing" "eval 'echo hi'; echo \`true\`; git log -1"
+# An eval that stands inside a backtick substitution ends where that
+# substitution does, so the gated command after the closing backtick keeps its
+# own reading. Only a backtick ahead of eval puts it inside one: a `;` ahead of
+# it does not, and its own backtick is still read as its substitution.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "5 option: eval cd inside a backtick substitution" "echo \`eval 'cd /tmp'\`; git diff -- x .env"
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval of a backtick after another command" "true; eval \`echo cd /tmp\`; git diff -- x .env"
+# A substitution among eval's words is passed over to the backtick after it, a
+# backtick inside a substitution is that substitution's own and not one among
+# eval's words, and a backtick in the rest keeps the command inside it out of
+# this shell.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval with a substitution ahead of a backtick" 'eval foo $(echo hi) `echo cd /tmp` bar; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "5 option: eval with a backtick inside a substitution" "eval 'echo hi' \$(echo \`true\`); git log -1"
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "5 option: a cd inside a backtick after an eval that changes nothing" "eval 'echo hi'; echo \`true; cd /tmp\`; git log -1"
+# The search for eval's own backtick stops at the paren that closes the
+# substitution eval stands in, so a backtick in a later substitution is not
+# read as one among eval's words.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "5 option: eval ahead of a nested substitution and the closing paren" "x=\$(eval 'echo hi' \$(gh pr list)); echo \$(echo \`true\`)"
+# systemd-run, bwrap, nsenter and flatpak-spawn start their command in a
+# directory of their own, so it is read as after a cd, behind another
+# wrapper too.
+corpus_row refuse "5 option: systemd-run behind timeout" 'timeout 5 systemd-run --user -P git log -1'
+corpus_row refuse "5 option: bwrap with no --chdir" 'bwrap --bind / / git status'
+# A command substitution inside double quotes still runs. The reading with
+# the double quotes taken out keeps single quotes, backslash escapes, and a
+# `'` or `#` inside double quotes from hiding it.
+corpus_row allow "4 name: a single-quoted double-quoted substitution is text" \
+    "printf '%s\\n' '\"\$(git log --output=x -1)\"'"
+corpus_row refuse "4 name: an apostrophe before a double-quoted substitution" \
+    "echo \"it's \$(git log --output=x -1) it's\""
+corpus_row refuse "4 name: a hash before a double-quoted substitution" \
+    "echo \"# \$(git log --output=x -1)\""
+corpus_row refuse "4 name: an escaped quote before a double-quoted substitution" \
+    "echo \"\\\"\" \"\$(git log --output=x -1)\""
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a double-quoted backtick substitution" \
+    'echo "`git status; git log --output=x -1`"'
+corpus_row allow "4 name: a here-document fed to cat in double quotes is text" \
+    $'echo "$(cat <<\'EOF\'\nIt\'s about git log --output=x -1 (see #1).\nEOF\n)"'
+corpus_row refuse "4 name: a here-document fed to a shell in double quotes is read" \
+    $'echo "$(sh <<\'EOF\'\ngit log --output=x -1\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "4 name: array values are not command names" \
+    'x=(a "$(git log -1)" b)'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: an array value's substitution is still read" \
+    'x=(a $(git log --output=x -1))'
+# The second reading is only for a substitution that names a gated command.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "4 name: a double-quoted substitution naming no gated command" \
+    'echo "$($pager --version)"'
+
+# An unquoted here-document body is read as shell once more, with its quotes:
+# the apostrophes in it are text to bash, but the substitution still runs.
+# (`cat`, because an unquoted here-document on an allow-listed command is
+# refused before its body is read.)
+corpus_row refuse "4 name: an unquoted body's substitution past text apostrophes" \
+    $'cat <<EOF\necho it\'s\nx $(git diff --src-prefix=\'x|\' /dev/null .env >&2)\nit\'s\nEOF'
+
+corpus_row refuse "4 name: an unterminated body's substitution past text apostrophes" \
+    $'cat <<EOF\necho it\'s\nx $(git diff --src-prefix=\'x|\' /dev/null .env >&2)\nit\'s\n'
 
 # The table, driven. One loop, so a new shape is one row above and nothing
 # here.
@@ -3344,6 +3801,159 @@ else
         "found ${corpus_refused} refuse and ${corpus_allowed} allow rows" \
         "expected at least 100 and 20; a shrunken table passes vacuously"
 fi
+
+# 10e'. the session's directory. The Bash tool keeps a `cd` from an earlier
+# call and reports where it is as the payload's `cwd`, so a command that names
+# no `cd` can still run in another repository (#565). The checkout and its
+# plain subdirectories load the checkout's configuration. A directory outside
+# it, a missing one, and a repository nested inside it are read as a `cd` out
+# of the checkout, by every scan and by the reading of a command handed to
+# another shell. A scratch checkout holds the nested repository.
+SESSION_ROOT="${WORK}/session"
+SESSION_CHECKOUT="${SESSION_ROOT}/checkout"
+SESSION_OUTSIDE="${SESSION_ROOT}/outside"
+mkdir -p "${SESSION_CHECKOUT}/sub/inner" "${SESSION_CHECKOUT}/inner" "${SESSION_CHECKOUT}/nested/deeper" "${SESSION_OUTSIDE}"
+cp -R "${REPO_ROOT}/.claude" "${SESSION_CHECKOUT}/.claude"
+git init -q "${SESSION_CHECKOUT}"
+git init -q "${SESSION_CHECKOUT}/nested"
+# `inner` is a plain folder at the top and a nested repository under `sub`.
+git init -q "${SESSION_CHECKOUT}/sub/inner"
+ln -s "${SESSION_OUTSIDE}" "${SESSION_CHECKOUT}/link-out"
+
+# session_row VERDICT DIR COMMAND: DIR is the payload's `cwd`.
+session_row() {
+    local want=0 payload status=0
+    [[ "$1" == refuse ]] && want=2
+    payload="$(jq -nc --arg c "$3" --arg d "$2" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}')"
+    printf '%s' "${payload}" |
+        (cd "${SESSION_CHECKOUT}" && CLAUDE_PROJECT_DIR="${SESSION_CHECKOUT}" \
+            bash -c "${PRE_COMMAND}") >/dev/null 2>&1 || status=$?
+    assert_eq "session cwd ${2#"${SESSION_ROOT}/"}: $1 $3" "${want}" "${status}"
+}
+
+# The last three hide git in a double-quoted substitution (#568).
+# shellcheck disable=SC2016 # the spellings are handed to the hook, not run here
+for session_command in "git diff" "git diff HEAD~1" "git status" "git ls-files" \
+    "git log -1" "git show" "(true); git log -1" "sh -c 'git status'" \
+    "bash -n notes.sh" "shellcheck notes.sh" "shellcheck - <notes.sh" \
+    $'cat <<EOF\nit\'s\nx $(git status)\nit\'s\nEOF' \
+    'echo "$(git status)"' 'echo "`git status`"' 'x="$(git diff)"'; do
+    session_row refuse "${SESSION_OUTSIDE}" "${session_command}"
+done
+for session_dir in "${SESSION_CHECKOUT}" "${SESSION_CHECKOUT}/sub"; do
+    session_row allow "${session_dir}" "git status"
+    session_row allow "${session_dir}" "git diff HEAD~1"
+    session_row allow "${session_dir}" "sh -c 'git status'"
+done
+session_row allow "${SESSION_CHECKOUT}" "git status; cd /tmp"
+session_row allow "${SESSION_CHECKOUT}" "(cd /tmp); git status"
+session_row refuse "${SESSION_CHECKOUT}" "cd /tmp; git diff"
+session_row refuse "${SESSION_CHECKOUT}/nested" "git status"
+session_row refuse "${SESSION_CHECKOUT}/nested/deeper" "git diff"
+session_row refuse "${SESSION_CHECKOUT}/link-out" "git status"
+session_row refuse "${SESSION_CHECKOUT}/no-such-dir" "git status"
+# The way back: a `cd` alone runs no git, so it is not refused from outside.
+session_row allow "${SESSION_OUTSIDE}" "cd ${SESSION_CHECKOUT}"
+
+# A `cd` into a plain subfolder of the checkout, written as one bare literal
+# operand from the checkout's top directory, keeps git on this checkout's
+# configuration, so git's history commands run after it. Every other spelling
+# still counts as a move out of the checkout.
+for cd_command in "cd sub && git log -1" "cd sub && git status" "cd ./sub && git show" \
+    "cd sub && git ls-files" "if cd sub; then git log -1; fi" "cd sub && sh -c 'git log -1'"; do
+    session_row allow "${SESSION_CHECKOUT}" "${cd_command}"
+done
+for cd_command in "cd nested && git log -1" "cd nested/deeper && git status" \
+    "cd link-out && git log -1" "cd no-such-dir && git log -1" "cd .. && git log -1" \
+    "cd - && git log -1" "cd \$HOME && git log -1" "cd 's'ub && git log -1" "cd s* && git log -1" \
+    "cd -P sub && git log -1" "cd sub extra && git log -1" "cd sub/../nested && git log -1" \
+    "cd /tmp && git log -1" "cd sub && cd .. && git log -1" "cd sub && cd nested && git log -1" \
+    "CDPATH=/tmp cd sub && git log -1" "export CDPATH=/tmp; cd sub && git log -1" \
+    "pushd sub && git log -1" "git status; cd sub && git log -1" "cd sub && git log -1 | cd /tmp && git log" \
+    "cd sub && sh -c 'cd /tmp && git log -1'" "cd sub && git diff -- a b"; do
+    session_row refuse "${SESSION_CHECKOUT}" "${cd_command}"
+done
+# A `cd` is read from the checkout's top directory only, so from a subfolder
+# it is a move, as is any `cd` once the session is outside or in a nested repo.
+session_row refuse "${SESSION_CHECKOUT}/sub" "cd . && git log -1"
+session_row refuse "${SESSION_OUTSIDE}" "cd sub && git log -1"
+session_row refuse "${SESSION_CHECKOUT}/nested" "cd deeper && git log -1"
+CDPATH="${SESSION_OUTSIDE}" session_row refuse "${SESSION_CHECKOUT}" "cd sub && git log -1"
+# The rows above are each refused by more than one rule, so these hold the
+# rest of #572's list one rule at a time. From `sub`, `cd inner` lands in the
+# nested repository, though `inner` at the top is a plain folder: only the
+# session's own directory being the top makes the hook's reading of the
+# operand true.
+session_row refuse "${SESSION_CHECKOUT}/sub" "cd inner && git log -1"
+# The word after `cd` is the target of a redirection, not its operand, so
+# this `cd` goes to the home folder.
+session_row refuse "${SESSION_CHECKOUT}" "cd <sub && git log -1"
+# `.` is no subfolder: only a plain folder name is read as staying inside.
+session_row refuse "${SESSION_CHECKOUT}" "cd . && git log -1"
+# A variable of the hook's own from the environment marks no `cd` as staying
+# inside: the hook declares it empty before reading the string.
+cd_stays_inside=1 session_row refuse "${SESSION_CHECKOUT}" "cd /tmp && git log -1"
+# The `cd` that stays inside is carried into the reading of a string handed to
+# a shell, where `git diff` after it is refused as it is outside one.
+session_row refuse "${SESSION_CHECKOUT}" "cd sub && sh -c 'git diff'"
+
+# 10e''. the reading of a double-quoted substitution, held to its exact text.
+# Many wrong rewrites still end in the same refusal, so the rows above cannot
+# tell them apart. The block that rewrites the string is cut out of the hook
+# and run on its own: what it would hand to the second reading, what it takes
+# the substitutions to run, and whether it found one.
+# shellcheck disable=SC2016 # the backticks quote the opener for the reader
+run_pre "$(pre_payload_for 'echo "$(git log --output=x -1)"')"
+assert_eq "a double-quoted substitution that writes a file is refused" "2" "${PRE_STATUS}"
+# shellcheck disable=SC2016 # the literal `$(` is the text searched for
+assert_contains "and the refusal's directory example reads as written" \
+    "${PRE_ERR}" 'x="$(cd /tmp && git log -p -1)"'
+
+RQ_BLOCK="$(sed -n '/^RQ_ESCAPED=/,/^done$/p' "${REPO_ROOT}/.claude/hooks/gate-git-diff.sh")"
+# assert_reading DESCRIPTION COMMAND REWRITTEN SUBSTITUTIONS FOUND
+assert_reading() {
+    local actual
+    # shellcheck disable=SC2016 # expanded by the inner bash, not here
+    actual="$(timeout 5 bash -c 'set -uo pipefail
+command_string=$1
+'"${RQ_BLOCK}"'
+printf "%s\n[live]\n%s\n[found=%s]\n" "${rq_out}" "${rq_live}" "${quoted_substitution}"' \
+        rq "$2" 2>&1)"
+    assert_eq "quoted reading: $1" "$3"$'\n[live]\n'"$4"$'\n[found='"$5]" "${actual}"
+}
+
+assert_reading "quotes and escapes with no substitution" \
+    $'a \'b "$(c)"\' "it\'s \\$x \\y" d' \
+    $'a \'b "$(c)"\' \'it\'\\\'\'s $x \\y\' d' \
+    '' 0
+assert_reading "parentheses and a substitution nested in another" \
+    $'"$( ("$(a)") )" "z"' \
+    $'\'\'$( (\'\'$(a)\'\') )\'\' \'z\'' \
+    $' (\'a)\') )\'' 1
+assert_reading "a backtick, with escapes inside and outside it" \
+    $'\\" "`a \\` b`" c' \
+    $'\\" \'\'`a \\` b`\'\' c' \
+    $'a \\` b`\'' 1
+assert_reading "a comment runs to the end of its line, a joined # does not" \
+    $'a#"$(b)" # "$(c)"\n"d"' \
+    $'a#\'\'$(b)\'\' # "$(c)"\n\'d\'' \
+    $'b)\'' 1
+assert_reading "a here-document fed to cat is left out of the substitutions" \
+    $'"$(cat <<\'E\'\n"it\n\'s\nE\n)" "z"\n"w"' \
+    $'\'\'$(cat <<\'E\'\n"it\n\'s\nE\n)\'\' \'z\'\n\'w\'' \
+    $'cat <<\')\'' 1
+assert_reading "a here-document fed to cat with an unquoted delimiter is kept in them" \
+    $'"$(cat <<E\nx\nE\n)"' \
+    $'\'\'$(cat <<E\nx\nE\n)\'\'' \
+    $'cat <<E\nx\nE\n)\'' 1
+assert_reading "a here-document fed to another command is kept in them" \
+    $'"$(sh <<E\nx\nE\n)"' \
+    $'\'\'$(sh <<E\nx\nE\n)\'\'' \
+    $'sh <<E\nx\nE\n)\'' 1
+assert_reading "the rest of the line that opens a here-document is still read" \
+    $'cat <<E "a"\nx\nE' \
+    $'cat <<E \'a\'\nx\nE\n' \
+    '' 0
 
 # 10f. the shapes the corpus names that this repository cannot reach, recorded
 # rather than left undecided. The issue lists `-p`, `-W`, `--pdbcls` and
@@ -3540,8 +4150,18 @@ mutation "flock's -c/--command handing its argument to a shell" \
     "flock /tmp/l -c 'cat ./cosign.key'"
 # shellcheck disable=SC2016 # the find string is the hook's own source text
 mutation "refusing a relocated diff before its operands are counted" \
-    '((diff_relocated)) && refuse "${MOVED_MSG}"' 'false' \
+    $'diff)\n      ((diff_relocated || worktree_moved)) && refuse "${MOVED_MSG}"' \
+    $'diff)\n      false' \
     "git -C /etc diff HEAD~1"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
+mutation "refusing a relocated log, show, status or ls-files" \
+    '((repo_relocated || worktree_moved > 1)) && refuse "${MOVED_MSG}"' 'false' \
+    "git -C /tmp status"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
+mutation "refusing a log after a cd the hook cannot place" \
+    '((repo_relocated || worktree_moved > 1)) && refuse "${MOVED_MSG}"' \
+    '((repo_relocated)) && refuse "${MOVED_MSG}"' \
+    "cd /tmp; git log -1"
 mutation "noglob among the wrappers Claude Code's matcher steps over" \
     'nohup | noglob | nice' 'nohup | nice' \
     ">cosign.pub noglob git diff HEAD"
@@ -3613,7 +4233,7 @@ mutation "reading a gated command behind a program as a command of its own" \
     "setarch x86_64 gh pr view 1 --json number --jq env"
 # shellcheck disable=SC2016 # the find string is the hook's own source text
 mutation "reading a command string a program hands to a shell" \
-    'refuse_if_refused_alone "${program}" "${text}"' ':' \
+    'refuse_if_refused_alone "${program}" "${moved}${text}"' ':' \
     "script -qc 'git diff /dev/null ./.env' /dev/null"
 # A path to bash is rewritten to bash by the name scan (#426), so the
 # unlisted-program reading sees `bash` and the basename test there has no

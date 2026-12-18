@@ -130,6 +130,10 @@ So:
 - **Automation in this repo must never apply a label that means approval.**
   [`.github/labeler.yml`](../.github/labeler.yml) deliberately uses a separate
   `area/*` namespace for its descriptive labels, and says so in its own comments.
+- **One exception, decided by the owner on 2026-11-29 (#550):**
+  [`renovate.json`](../renovate.json) puts `hive-review` on minor, patch,
+  digest and pin updates, and Hive merges such a pull request once its
+  required checks are green. Major updates and `sigstore/cosign` get no label.
 - Before adding any label to an automation's vocabulary, check its description:
   `gh label list --json name,description`.
 - Treat the list above as a snapshot, not a constant. It is owned by an external
@@ -148,7 +152,9 @@ whoever opens the README. It is the only workflow besides
   checkout, so it can create and comment on issues and read job names, and
   cannot touch repository content, pull requests, packages or secrets;
 - it acts only on a failed, timed-out or never-started run on the default
-  branch started by a schedule or a push, or, for the boot test alone, by a build's completion;
+  branch started by a schedule or a push, or, for the boot test alone, by a build's completion,
+  and on a cancelled run only when a schedule started it, because a job stopped
+  at its time limit ends that way;
   never on a pull request, a dispatched run or a fork;
 - it keeps one open issue per workflow and comments on it rather than opening
   another, and it never closes, edits or labels an issue, so what it writes
@@ -245,10 +251,23 @@ the command name alone would have looked fine:
   `exec -c` and a bare `GIT_CONFIG_COUNT=0` statement each put git back on
   `safe.bareRepository=all`, so `git log -p` inside a planted bare folder
   runs its textconv program again. So do the builtins that store a value in
-  a variable: `read GIT_CONFIG_COUNT`, `mapfile` / `readarray`,
-  `printf -v GIT_CONFIG_COUNT`, `for GIT_CONFIG_COUNT in 0`, `select` and
-  `let GIT_CONFIG_COUNT=0`, and the same builtins naming HOME or PATH. They are refused wherever they stand,
-  behind any wrapper. Removing another variable (`unset FOO`) is unaffected.
+  a variable: `read GIT_CONFIG_COUNT`, `mapfile` / `readarray`, `getopts`,
+  `printf -v GIT_CONFIG_COUNT`, `wait -p GIT_CONFIG_COUNT`, `for GIT_CONFIG_COUNT in 0`, `select` and
+  `let GIT_CONFIG_COUNT=0`, and the same builtins naming HOME or PATH, as does
+  `declare`, `typeset` or `readonly` assigning HOME or PATH and an arithmetic
+  command or expansion that names one of these variables (`(( PATH = 1 ))`,
+  `$(( HOME = 1 ))`, `$[HOME=1]`, an array subscript such as `a[HOME=1]`, a
+  substring offset such as `${x:HOME=1}`, an operand of a `[[ ]]` number
+  test). So do a `{HOME}>` descriptor variable and a `declare`, `typeset` or
+  `local` `-i` value or `-n` target that names one. A later assignment or
+  `for` loop into such an `-i` or `-n` name is refused when its value names
+  one; `read`, `mapfile` / `readarray`, `getopts` and `printf -v` into such a
+  name are refused whatever the value. They are refused
+  wherever they stand, behind any wrapper. `eval` runs its words in the
+  current shell, so the hook reads them with the rest of the command: `eval
+  'HOME=/tmp'; git log -p` and `eval 'unset GIT_CONFIG_COUNT'; git log -p` are
+  refused like the typed forms. A harmless `eval` (`eval 'echo hi'; git log
+  -1`) is unaffected. Removing another variable (`unset FOO`) is unaffected.
 - **a git option that reads a file.** `git --shallow-file FILE` reads FILE
   as the shallow-commit list before any subcommand runs, and git's error
   quotes the line it cannot parse, so `git --shallow-file .env log -1`
@@ -335,7 +354,22 @@ the command name alone would have looked fine:
   the command, `env -C DIR`, or git's own `-C`, `--work-tree`,
   `--namespace`, `--super-prefix`, or `--attr-source` changes what a relative
   operand actually opens while the containment check still runs against the
-  checkout, so every operand can look local and not be.
+  checkout, so every operand can look local and not be. Git also runs programs
+  named by the configuration of the repository it lands in, so `git diff`,
+  `log`, `show`, `status` and `ls-files` are refused after a `cd`, `pushd` or
+  `popd`, after git's own relocating options (`--attr-source` refuses only
+  `diff`), and when an earlier call left the session outside the checkout or in
+  a repository nested inside it (the hook payload's `cwd`). The one exception
+  is a single bare literal `cd` into a plain subfolder of the checkout, run
+  from its top directory as the first command of the string (`cd sub && git
+  log -1`): `log`, `show`, `status` and `ls-files` still run after it, because
+  git stays on this checkout's configuration; `diff` is still refused. A
+  program that starts its command in a folder of its own (`systemd-run`,
+  `bwrap`, `nsenter`, `flatpak-spawn`) counts as such a move for whatever it
+  runs. `eval` runs its words in the current shell, so `eval 'cd /tmp'; git
+  diff` moves the session the same way and is refused like the typed `cd`; a
+  harmless `eval` (`eval 'echo hi'; git log -1`) is unaffected. Run `cd` back
+  to the checkout as a command of its own.
 - **an extglob pattern standing in for a path.** With `extglob` on (Fedora's
   bash-completion turns it on), bash replaces `@(.env)` — and `+(...)`,
   `?(...)`, `*(...)` and `!(...)` — with the files it matches before the

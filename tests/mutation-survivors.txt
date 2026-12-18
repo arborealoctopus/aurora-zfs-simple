@@ -9,4 +9,66 @@
 # example a line inside a here-document whose text no test reads. When a test
 # could notice it, write that test instead.
 #
-# Empty on purpose: no edit is known to be equivalent yet.
+# The filter only skips text with no quote mark, which reads the same with and
+# without its quotes, so the first reading already refused or allowed it:
+# reading it again changes no outcome, only how long the hook takes.
+.claude/hooks/gate-git-diff.sh	delete	[[ "${text}" == *[\'\"]* ]] || continue
+#
+# add_heredoc_reread's callers read no status: the hook runs without `set -e`,
+# and the call is the last command of its branch, so the status the function
+# returns reaches nothing. Changing `return 0` to `return 1`, or deleting it,
+# changes only a value no line reads.
+.claude/hooks/gate-git-diff.sh	return 0	return 0
+.claude/hooks/gate-git-diff.sh	delete	return 0
+#
+# find -execdir and -okdir read as a `cd /` before the command: the hook sets
+# its moved-directory latch at the `cd` whichever connector follows it, so
+# `cd / || cmd` and `cd / && cmd` are refused alike.
+.claude/hooks/gate-git-diff.sh	&&	-execdir | -okdir) moved='cd / && ' ;;
+#
+# The backtick arm of add_heredoc_reread. A reread starting at the character
+# before a backtick already begins at the backtick, and reading from there
+# sees every command the reread after it does (it only reads more as code), so
+# swapping the comparison or the connector leaves each refusal in place; a
+# backtick at the very start of the text is covered by the reread of the whole
+# text. Fuzzing the hook against both edits found no command they decide
+# differently.
+.claude/hooks/gate-git-diff.sh	==	*) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;
+.claude/hooks/gate-git-diff.sh	&&	*) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;
+#
+# The same latch, set where systemd-run, bwrap, nsenter or flatpak-spawn is
+# found, for the same reason: `cd / || cmd` is refused as `cd / && cmd` is.
+.claude/hooks/gate-git-diff.sh	&&	systemd-run | bwrap | nsenter | flatpak-spawn) moved='cd / && ' ;;
+#
+# array_opens is only ever set by index and read with a default, and an
+# array cannot arrive from the environment, so dropping its empty
+# declaration changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	array_opens=() # 1 at the `(` of an array assignment (`x=(...)`)
+#
+# rq_depths, rq_cats and rq_starts are pushed when a substitution opens and read only
+# at index -1 while one is open, so nothing ever reads what these lines set.
+# Without them the first push creates the array. A variable of the same name
+# from the environment would sit below every pushed element, never read.
+.claude/hooks/gate-git-diff.sh	delete	rq_depths=(0)   # the open `(` inside each sub
+.claude/hooks/gate-git-diff.sh	delete	rq_cats=()      # 1 for each sub whose command is `cat`
+.claude/hooks/gate-git-diff.sh	delete	rq_starts=()    # where each sub's text starts
+#
+# The `cd` a string handed to a shell or eval is read after, the plain
+# subfolder one and the `cd /` one: the hook sets its moved-directory latch
+# at the `cd` whichever connector follows it, and a `cd` before `||` is still
+# the first command and still a separator ahead of the next, so the reading
+# of `cd sub || cmd` and of `cd / || cmd` refuses what `cd sub && cmd` and
+# `cd / && cmd` refuse (#572).
+.claude/hooks/gate-git-diff.sh	&&	moved="cd ${raw_words[pos + 1]} && " # a later move still replaces it with `cd /`
+.claude/hooks/gate-git-diff.sh	&&	moved='cd / && ' # the worst case: outside any repository
+#
+# The eval block of unlisted_program_refusal runs under `set -u`, so a name it
+# reads before assigning aborts the hook with a status that does not block. An
+# unset name does not read as empty or 0 there: `eval_text=''` and
+# `rest_depth=0` are not listed because tests/test-claude-settings.sh has rows
+# that fail without them (a bare `eval`, and an eval ahead of a `$(...)`). The
+# `local` line below is listed because the block assigns all five names
+# (eval_text, rest_text, rest_depth, eval_tick and eval_subst) before it reads
+# any of them and no other line of the hook reads them, so without it they
+# only outlive the call; no value any line reads changes.
+.claude/hooks/gate-git-diff.sh	delete	local eval_text rest_text rest_depth eval_tick eval_subst
